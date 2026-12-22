@@ -50,6 +50,9 @@ const { dev = false, watch = false, production = false } = argv.options;
 
 const compiler = webpack({
   mode: production ? 'production' : 'development',
+  // Match esbuild-loader's target so webpack's production minifier does not
+  // emit newer syntax (e.g. mixed `||`/`??`) into the bundle.
+  target: ['web', 'es2015'],
   entry: './app/index.tsx',
   output: {
     path: path.resolve(__dirname, 'dist'),
