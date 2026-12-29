@@ -180,6 +180,8 @@ const serverSchema = Schema.intersect([
         customKeyfile: Schema.string().default(''),
         arenaLayouts: Schema.string().pattern(/\.json$/i).default('data/arena-layouts.json')
             .description('Path to arena layouts JSON file (.json)'),
+        binariesDir: Schema.string().default('binaries')
+            .description('Directory containing downloadable client binaries'),
         ssh: sshSchema,
         clients: Schema.array(Schema.union([
             serviceClientSchema,

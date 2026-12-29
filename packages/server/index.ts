@@ -32,6 +32,7 @@ async function applyServer(ctx: Context) {
         await c.plugin(require('./service/notifier'));
         await Promise.all([
             c.plugin(require('./handler/misc')),
+            c.plugin(require('./handler/binaries')),
             c.plugin(require('./handler/printer')),
             c.plugin(require('./handler/monitor')),
             c.plugin(require('./handler/client')),
