@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Persistent Machine Tools monitor and command probe.
+"""Persistent Machine Tools monitor probe.
 
 The only non-standard-library dependency is ``websockets``. Debian and Ubuntu
 ship it as the ``python3-websockets`` package.
@@ -31,15 +31,9 @@ except ImportError:
 
 
 SEAT_CONFIG_PATH = "/var/lib/icpc/config.json"
-DEFAULT_STATE_PATH = "/var/lib/icpc/machine-tools-state.json"
 REPORT_INTERVAL = 30
-COMMAND_TIMEOUT = 600
-OUTPUT_LIMIT = 64 * 1024
-PROCESS_STOP_GRACE = 2
 active_socket = None
 active_send_lock = None
-state_lock = None
-command_tasks = set()
 last_cpu_sample = None
 
 
@@ -405,124 +399,6 @@ def load_config():
     }
 
 
-def load_state(path):
-    try:
-        with open(path, encoding="utf-8") as stream:
-            state = json.load(stream)
-    except FileNotFoundError:
-        state = {"running": {}, "outbox": {}}
-    state.setdefault("running", {})
-    state.setdefault("outbox", {})
-    for command_id, running in list(state["running"].items()):
-        state["outbox"][command_id] = {
-            "type": "result",
-            "id": command_id,
-            "exitCode": -2,
-            "stdout": "",
-            "stderr": "Probe restarted while the command was running; it was not repeated.",
-        }
-        del state["running"][command_id]
-    return state
-
-
-async def save_state(path, state):
-    async with state_lock:
-        directory = os.path.dirname(path) or "."
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        temporary = path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as stream:
-            json.dump(state, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-
-
-class OutputLimitExceeded(Exception):
-    pass
-
-
-async def read_limited(stream, buffer):
-    while True:
-        chunk = await stream.read(4096)
-        if not chunk:
-            return
-        remaining = OUTPUT_LIMIT - len(buffer)
-        if remaining > 0:
-            buffer.extend(chunk[:remaining])
-        if len(chunk) > remaining:
-            raise OutputLimitExceeded("Command output exceeded 64 KiB")
-
-
-async def stop_process(process):
-    process_group = process.pid
-    try:
-        os.killpg(process_group, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    deadline = asyncio.get_running_loop().time() + PROCESS_STOP_GRACE
-    while asyncio.get_running_loop().time() < deadline:
-        try:
-            os.killpg(process_group, 0)
-        except ProcessLookupError:
-            break
-        await asyncio.sleep(0.05)
-    try:
-        os.killpg(process_group, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    if process.returncode is None:
-        await process.wait()
-
-
-async def run_command(command):
-    process = await asyncio.create_subprocess_shell(
-        command,
-        executable="/bin/sh",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
-    stdout = bytearray()
-    stderr = bytearray()
-    tasks = [
-        asyncio.create_task(read_limited(process.stdout, stdout)),
-        asyncio.create_task(read_limited(process.stderr, stderr)),
-    ]
-    error_message = ""
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(process.wait(), *tasks),
-            timeout=COMMAND_TIMEOUT,
-        )
-    except asyncio.TimeoutError:
-        error_message = "Command timed out after {} seconds".format(COMMAND_TIMEOUT)
-        await stop_process(process)
-    except OutputLimitExceeded as error:
-        error_message = str(error)
-        await stop_process(process)
-    except asyncio.CancelledError:
-        await stop_process(process)
-        raise
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-    if error_message:
-        if stderr:
-            stderr.extend(b"\n")
-        stderr.extend(error_message.encode("utf-8"))
-        return -1, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
-    return (
-        process.returncode if process.returncode is not None else -1,
-        stdout.decode("utf-8", "replace"),
-        stderr.decode("utf-8", "replace"),
-    )
-
-
 async def send_json(payload):
     socket_value = active_socket
     lock = active_send_lock
@@ -540,39 +416,7 @@ async def send_json(payload):
         return False
 
 
-async def execute_command(message, state, state_path):
-    command_id = message["id"]
-    state["running"][command_id] = {
-        "command": message["command"],
-    }
-    await save_state(state_path, state)
-    try:
-        exit_code, stdout, stderr = await run_command(message["command"])
-    except Exception as error:
-        exit_code, stdout, stderr = -1, "", str(error)
-    result = {
-        "type": "result",
-        "id": command_id,
-        "exitCode": exit_code,
-        "stdout": stdout,
-        "stderr": stderr,
-    }
-    state["running"].pop(command_id, None)
-    state["outbox"][command_id] = result
-    await save_state(state_path, state)
-    await send_json(result)
-
-
-def log_task_failure(task):
-    command_tasks.discard(task)
-    if task.cancelled():
-        return
-    error = task.exception()
-    if error is not None:
-        log("error", "Command failed", error)
-
-
-async def report_loop(config, state):
+async def report_loop(config):
     while True:
         await asyncio.sleep(REPORT_INTERVAL)
         try:
@@ -582,11 +426,9 @@ async def report_loop(config, state):
             raise
         except Exception as error:
             log("error", "Machine telemetry collection failed", error)
-        for result in list(state["outbox"].values()):
-            await send_json(result)
 
 
-async def connect(config, state, state_path):
+async def connect(config):
     global active_socket, active_send_lock
     endpoint = urllib.parse.urlsplit(config["probeUrl"])
     query = dict(urllib.parse.parse_qsl(endpoint.query, keep_blank_values=True))
@@ -606,44 +448,10 @@ async def connect(config, state, state_path):
         active_socket = websocket
         active_send_lock = asyncio.Lock()
         await send_json({"type": "hello", "probe": await collect_snapshot(config)})
-        report_task = asyncio.create_task(report_loop(config, state))
+        report_task = asyncio.create_task(report_loop(config))
         try:
-            async for raw in websocket:
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", "replace")
-                try:
-                    message = json.loads(raw)
-                except (TypeError, json.JSONDecodeError):
-                    continue
-                message_type = message.get("type")
-                if message_type == "welcome":
-                    log("info", "Connected to machine report server")
-                    for result in list(state["outbox"].values()):
-                        await send_json(result)
-                    continue
-                if message_type == "result-ack" and message.get("id"):
-                    state["outbox"].pop(message["id"], None)
-                    await save_state(state_path, state)
-                    continue
-                if (
-                    message_type != "command"
-                    or not message.get("id")
-                    or not message.get("command")
-                ):
-                    continue
-                command_id = message["id"]
-                if command_id in state["outbox"]:
-                    await send_json(state["outbox"][command_id])
-                    continue
-                if command_id in state["running"]:
-                    if state["running"][command_id].get("command") != message["command"]:
-                        log("error", "Command {} changed while running; refusing redispatch".format(command_id))
-                    continue
-                if state["running"]:
-                    continue
-                task = asyncio.create_task(execute_command(message, state, state_path))
-                command_tasks.add(task)
-                task.add_done_callback(log_task_failure)
+            async for _ in websocket:
+                pass
         finally:
             if report_task is not None:
                 report_task.cancel()
@@ -653,11 +461,7 @@ async def connect(config, state, state_path):
                 active_send_lock = None
 
 
-async def async_main(config, state_path):
-    global state_lock
-    state_lock = asyncio.Lock()
-    state = load_state(state_path)
-    await save_state(state_path, state)
+async def async_main(config):
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -674,7 +478,7 @@ async def async_main(config, state_path):
 
     retry = 0
     while not stopping.is_set():
-        connection_task = asyncio.create_task(connect(config, state, state_path))
+        connection_task = asyncio.create_task(connect(config))
         stop_task = asyncio.create_task(stopping.wait())
         try:
             done, _pending = await asyncio.wait(
@@ -706,17 +510,11 @@ async def async_main(config, state_path):
             await asyncio.wait_for(stopping.wait(), timeout=delay)
         except asyncio.TimeoutError:
             pass
-    pending_commands = list(command_tasks)
-    for task in pending_commands:
-        task.cancel()
-    if pending_commands:
-        await asyncio.gather(*pending_commands, return_exceptions=True)
 
 
 def main():
-    state_path = os.environ.get("MACHINE_TOOLS_STATE_PATH", DEFAULT_STATE_PATH)
     try:
-        asyncio.run(async_main(load_config(), state_path))
+        asyncio.run(async_main(load_config()))
     except KeyboardInterrupt:
         return
     except Exception as error:

@@ -6,7 +6,6 @@ import {
 import { Header } from './components/Header';
 import Balloon from './pages/Balloon';
 import ClientStatus from './pages/ClientStatus';
-import Commands from './pages/Commands';
 import Dashboard from './pages/Dashboard';
 import Monitor from './pages/Monitor';
 import PresentationTeams from './pages/PresentationTeams';
@@ -49,7 +48,6 @@ export default function App() {
               <Route path="/print" element={<Print />} />
               <Route path="/balloon" element={<Balloon />} />
               <Route path="/monitor" element={<Monitor />} />
-              <Route path="/commands" element={<Commands />} />
             </Route>
             <Route path="/resolver" element={<Resolver />} />
           </>

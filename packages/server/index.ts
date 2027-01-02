@@ -37,7 +37,6 @@ async function applyServer(ctx: Context) {
             c.plugin(require('./handler/monitor')),
             c.plugin(require('./handler/client')),
             c.plugin(require('./handler/balloon')),
-            c.plugin(require('./handler/commands')),
             c.plugin(require('./handler/ssh')),
         ]);
         c.server.listen();
