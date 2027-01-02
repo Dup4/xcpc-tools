@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Context, Service } from 'cordis';
 import Datastore from 'nedb-promises';
 import {
-    BalloonDoc, ClientDoc, CommandTask, MonitorDoc, PrintCodeDoc, TeamDoc,
+    BalloonDoc, ClientDoc, MonitorDoc, PrintCodeDoc, TeamDoc,
 } from '../interface';
 import { fs } from '../utils';
 
@@ -12,7 +12,6 @@ export interface Collections {
     client: ClientDoc;
     balloon: BalloonDoc;
     teams: TeamDoc;
-    command: CommandTask;
 }
 
 declare module 'cordis' {
@@ -48,7 +47,6 @@ export default class DBService extends Service {
         await this.initDatabase('balloon', [
             'id', 'time', 'problem', 'teamid', 'awards', 'done', 'printDone', 'printClient', 'printLeaseExpiresAt',
         ]);
-        await this.initDatabase('command', ['_id', 'command', 'target', 'pending', 'time', 'executionResult']);
         await this.initDatabase('teams', ['id']);
     }
 }

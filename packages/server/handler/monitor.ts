@@ -13,18 +13,6 @@ const logger = new Logger('monitor');
 const actions = fs.createWriteStream(path.join(process.cwd(), 'data/actions.log'), { flags: 'a' });
 const activeProbes = new Map<string, MachineProbeConnectionHandler>();
 
-export function getActiveProbeMacs() {
-    return Array.from(activeProbes.keys());
-}
-
-export async function dispatchPendingProbeCommands(targets: string[] = []) {
-    const requested = new Set(targets);
-    const handlers = Array.from(activeProbes.entries())
-        .filter(([mac]) => !requested.size || requested.has(mac))
-        .map(([, handler]) => handler);
-    await Promise.allSettled(handlers.map((handler) => handler.dispatchCommands()));
-}
-
 class MonitorAdminHandler extends AuthHandler {
     async get(params) {
         const { nogroup } = params;
@@ -200,33 +188,12 @@ async function saveMonitorInfo(ctx: Context, monitor: any) {
 
 class MachineProbeConnectionHandler extends ConnectionHandler<Context> {
     mac = '';
-    inFlightCommandId = '';
-    dispatchQueue = Promise.resolve();
 
     async prepare() {
         const expected = String(config.monitor.reportToken || '');
         if (expected && String(this.request.query?.token || '') !== expected) {
             throw new ForbiddenError('Invalid report token');
         }
-    }
-
-    async dispatchNextCommand() {
-        if (!this.mac) return;
-        if (this.inFlightCommandId) {
-            const inFlight = await this.ctx.db.command.findOne({ _id: this.inFlightCommandId });
-            if (inFlight && (inFlight.pending || []).includes(this.mac)) return;
-            this.inFlightCommandId = '';
-        }
-        const command = await this.ctx.db.command.findOne({ pending: this.mac });
-        if (!command) return;
-        this.inFlightCommandId = command._id;
-        this.send({ type: 'command', id: command._id, command: command.command });
-    }
-
-    dispatchCommands() {
-        const current = this.dispatchQueue.catch(() => undefined).then(() => this.dispatchNextCommand());
-        this.dispatchQueue = current.then(() => undefined, () => undefined);
-        return current;
     }
 
     async saveProbe(probe) {
@@ -261,54 +228,12 @@ class MachineProbeConnectionHandler extends ConnectionHandler<Context> {
             window_exe: probe.windowExe,
             window_cmdline: probe.windowCommand,
         });
-        await this.dispatchCommands();
-    }
-
-    async saveResult(payload) {
-        if (!this.mac || !payload.id) throw new BadRequestError('Probe has not reported its machine identity');
-        const command = await this.ctx.db.command.findOne({ _id: payload.id });
-        if (!command) {
-            if (this.inFlightCommandId === payload.id) this.inFlightCommandId = '';
-            this.send({ type: 'result-ack', id: payload.id });
-            await this.dispatchCommands();
-            return;
-        }
-        if (!(command.target || []).includes(this.mac)) {
-            throw new ForbiddenError('Command target mismatch');
-        }
-        if (!(command.pending || []).includes(this.mac)) {
-            if (this.inFlightCommandId === command._id) this.inFlightCommandId = '';
-            this.send({ type: 'result-ack', id: command._id });
-            await this.dispatchCommands();
-            return;
-        }
-        const stdout = String(payload.stdout || '').slice(0, 64 * 1024);
-        const stderr = String(payload.stderr || '').slice(0, 64 * 1024);
-        const output = [
-            `exitCode: ${Number(payload.exitCode)}`,
-            stdout && `stdout:\n${stdout}`,
-            stderr && `stderr:\n${stderr}`,
-        ].filter(Boolean).join('\n');
-        await this.ctx.db.command.updateOne(
-            { _id: command._id, target: this.mac, pending: this.mac },
-            {
-                $set: { [`executionResult.${this.mac}`]: output || '(No output)' },
-                $pull: { pending: this.mac },
-            },
-        );
-        if (this.inFlightCommandId === command._id) this.inFlightCommandId = '';
-        this.send({ type: 'result-ack', id: command._id });
-        await this.dispatchCommands();
     }
 
     async message(payload) {
         if (!payload || typeof payload !== 'object') throw new BadRequestError('Invalid probe message');
         if (payload.type === 'hello' || payload.type === 'report') {
             await this.saveProbe(payload.probe);
-            return;
-        }
-        if (payload.type === 'result') {
-            await this.saveResult(payload);
             return;
         }
         throw new BadRequestError('Unknown probe message');

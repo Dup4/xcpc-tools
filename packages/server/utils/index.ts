@@ -46,7 +46,6 @@ export function decodeBinary(file: string | Buffer, name: string) {
     return file;
 }
 
-export * from './commandRunner';
 export * from './printers';
 export * from './color';
 export * from './receipt';

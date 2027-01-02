@@ -46,12 +46,6 @@ export const monitorQuery = () => queryOptions({
   staleTime: 10_000,
 });
 
-export const commandsQuery = () => queryOptions({
-  queryKey: ['commands'],
-  queryFn: ({ signal }) => fetchJson<any>('/commands', signal),
-  staleTime: 5_000,
-});
-
 export const clientStatusQuery = () => queryOptions({
   queryKey: ['client-status'],
   queryFn: ({ signal }) => fetchJson<any>('/api/status', signal),
@@ -71,7 +65,6 @@ export const queriesForPath = (path: string) => {
     case '/print': return [printQuery()];
     case '/balloon': return [balloonQuery()];
     case '/monitor': return [monitorQuery()];
-    case '/commands': return [commandsQuery()];
     default: return [];
   }
 };

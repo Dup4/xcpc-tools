@@ -119,7 +119,7 @@ clients:
 修改后重启服务端生效。已经领取的任务不会撤回；切换区域归属前应先让在途打印完成。
 
 #### Monitor
-服务端提供两种选手机上报方式：HTTP `/report` 只更新机器状态，WebSocket `/probe` 在更新状态之外还会接收命令并回传执行结果。旧镜像可以继续定时运行 [`scripts/monitor`](scripts/monitor) 进行 HTTP 上报；新镜像使用 Machine Tools 配置 heartbeat 和 WebSocket Probe。
+服务端提供两种选手机上报方式：HTTP `/report` 只更新机器状态，WebSocket `/probe` 持续推送机器状态。旧镜像可以继续定时运行 [`scripts/monitor`](scripts/monitor) 进行 HTTP 上报；新镜像使用 Machine Tools 配置 heartbeat 和 WebSocket Probe。
 
 两种上报共用 `monitor.reportToken`：
 
@@ -217,9 +217,6 @@ scrape_configs:
 同时，组别名支持只取名字前缀，如 `[hostname:3]` 会取选手机名称的前三位，如您需要使用 hostname 为 AXX 的选手机 hostname 中的第一位作为组别名，您可以在快速操作中填写 `[hostname:1]`，系统会自动填充对应的选手机信息。
 
 在字段中输入 `del` 可以删除对应字段的信息。
-
-#### Commands
-`Commands` 页面保留内置命令快捷入口，也可向选中的 v2 选手机或全部在线 v2 选手机下发自定义命令并查看执行结果。仅使用 v1 HTTP 上报的选手机无法接收命令，页面会单独提示其数量。
 
 #### Presentation Teams
 

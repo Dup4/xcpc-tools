@@ -3,7 +3,7 @@ import {
 } from '@mantine/core';
 import {
   IconBalloonFilled, IconDeviceHeartMonitor, IconHome, IconMenu2,
-  IconPrinter, IconTerminal2, IconUsersGroup,
+  IconPrinter, IconUsersGroup,
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import React from 'react';
@@ -20,8 +20,6 @@ const mainLinks = [{
   id: 'balloon', path: '/balloon', label: 'Balloon', Icon: IconBalloonFilled,
 }, {
   id: 'monitor', path: '/monitor', label: 'Monitor', Icon: IconDeviceHeartMonitor,
-}, {
-  id: 'commands', path: '/commands', label: 'Commands', Icon: IconTerminal2,
 }, {
   id: 'presentation-teams', path: '/presentation-teams', label: 'Teams', Icon: IconUsersGroup,
 }];
