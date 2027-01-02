@@ -31,6 +31,14 @@ export interface NetworkPreview {
     target: NetworkTarget;
 }
 
+export function matchNetworkTargets(targets: NetworkTarget[], selector?: string) {
+    const value = selector?.trim();
+    if (!value) return targets;
+    const exact = targets.filter((target) => target.device.name === value);
+    if (exact.length) return exact;
+    return targets.filter((target) => target.device.name.startsWith(value));
+}
+
 export function discoverNetworkTargets(merged: string, devices: NetworkDevice[], connections: string): NetworkTarget[] {
     const { network } = parse(merged);
     const profiles = new Map<string, { uuid: string, file: string }>();

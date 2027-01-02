@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { QuickConfig } from '../utils/quickConfig';
 import { parseQuickConfig } from '../utils/quickConfig';
 import type { NetworkConfig, NetworkTarget } from '../utils/quickNetwork';
-import { applyNetwork, previewNetwork, readNetworkConfig } from '../utils/quickNetwork';
+import { applyNetwork, matchNetworkTargets, previewNetwork, readNetworkConfig } from '../utils/quickNetwork';
 import { CameraScanner } from './CameraScanner';
 
 interface QuickConfigModalProps {
@@ -14,7 +14,8 @@ interface QuickConfigModalProps {
 }
 
 const labels: Record<string, string> = {
-    seat: '座位号', server: '中心地址', ip: 'IPv4 地址/前缀', gateway: '网关', dns: 'DNS',
+    seat: '座位号', server: '中心地址', token: '上报 Token',
+    ip: 'IPv4 地址/前缀', gateway: '网关', dns: 'DNS', nic: '网卡（名称/前缀）',
 };
 const targetValue = (target: NetworkTarget) => `${target.kind}:${target.id}:${target.device.name}`;
 
@@ -29,6 +30,7 @@ export function QuickConfigModal({ onClose, onApply }: QuickConfigModalProps) {
     const [networkError, setNetworkError] = useState('');
     const [networkReadVersion, setNetworkReadVersion] = useState(0);
     const network = config?.network;
+    const nicSelector = network?.nic;
     useEffect(() => {
         let cancelled = false;
         setNetworkConfig(undefined);
@@ -47,7 +49,17 @@ export function QuickConfigModal({ onClose, onApply }: QuickConfigModalProps) {
         }
         return () => { cancelled = true; };
     }, [network, networkReadVersion]);
-    const target = networkConfig?.targets.find((entry) => targetValue(entry) === targetKey);
+    useEffect(() => {
+        if (!networkConfig || !nicSelector) return;
+        const matches = matchNetworkTargets(networkConfig.targets, nicSelector);
+        setTargetKey(matches.length === 1 ? targetValue(matches[0]) : null);
+    }, [networkConfig, nicSelector]);
+    const matchingTargets = networkConfig
+        ? (nicSelector ? matchNetworkTargets(networkConfig.targets, nicSelector) : networkConfig.targets)
+        : [];
+    const target = matchingTargets.find((entry) => targetValue(entry) === targetKey);
+    const nicMiss = Boolean(nicSelector && networkConfig && matchingTargets.length === 0);
+    const nicAmbiguous = Boolean(nicSelector && matchingTargets.length > 1);
     const preparedNetwork = useMemo(() => {
         if (!network || !networkConfig || !target) return {};
         try {
@@ -96,6 +108,7 @@ export function QuickConfigModal({ onClose, onApply }: QuickConfigModalProps) {
     const changes = [
         ...config?.seat ? [['seat', config.seat]] : [],
         ...config?.server ? [['server', config.server]] : [],
+        ...config?.token ? [['token', config.token]] : [],
         ...Object.entries(network || {}).map(([field, value]) => [field, Array.isArray(value) ? value.join('、') : value]),
     ];
 
@@ -136,26 +149,44 @@ export function QuickConfigModal({ onClose, onApply }: QuickConfigModalProps) {
                 {network && (
                     <Stack gap="xs">
                         {readingNetwork ? <Text size="sm" c="dimmed">正在读取网络配置…</Text> : (
-                            <Radio.Group label="应用到网卡" value={targetKey || ''} onChange={setTargetKey}>
-                                <Stack gap="xs" mt="xs">
-                                    {(networkConfig?.targets || []).map((entry) => (
-                                        <Radio
-                                            key={targetValue(entry)}
-                                            value={targetValue(entry)}
-                                            label={`${entry.device.name} · ${entry.device.ipv4.join(', ') || '暂无 IPv4'}`}
-                                            description={[
-                                                entry.kind === 'ethernets' ? '有线' : 'WiFi', `MAC ${entry.device.mac}`,
-                                                entry.device.isDefault ? '默认出口' : '',
-                                            ].filter(Boolean).join(' · ')}
-                                            disabled={busy}
-                                        />
-                                    ))}
-                                </Stack>
-                            </Radio.Group>
+                            <>
+                                {nicMiss && (
+                                    <Alert color="red">
+                                        二维码指定的网卡或前缀“{nicSelector}”未匹配到网卡（可用：{(networkConfig?.targets || []).map((entry) => entry.device.name).join('、') || '无'}）
+                                    </Alert>
+                                )}
+                                {nicAmbiguous && (
+                                    <Text size="sm" c="dimmed">
+                                        二维码网卡前缀“{nicSelector}”匹配到多张网卡，请选择要应用的一张。
+                                    </Text>
+                                )}
+                                {matchingTargets.length > 0 && (
+                                    <Radio.Group
+                                        label={nicSelector ? `应用到网卡（二维码指定：${nicSelector}）` : '应用到网卡'}
+                                        value={targetKey || ''}
+                                        onChange={setTargetKey}
+                                    >
+                                        <Stack gap="xs" mt="xs">
+                                            {matchingTargets.map((entry) => (
+                                                <Radio
+                                                    key={targetValue(entry)}
+                                                    value={targetValue(entry)}
+                                                    label={`${entry.device.name} · ${entry.device.ipv4.join(', ') || '暂无 IPv4'}`}
+                                                    description={[
+                                                        entry.kind === 'ethernets' ? '有线' : 'WiFi', `MAC ${entry.device.mac}`,
+                                                        entry.device.isDefault ? '默认出口' : '',
+                                                    ].filter(Boolean).join(' · ')}
+                                                    disabled={busy}
+                                                />
+                                            ))}
+                                        </Stack>
+                                    </Radio.Group>
+                                )}
+                            </>
                         )}
                         {preparedNetwork.error && <Alert color="red">{preparedNetwork.error}</Alert>}
                         {networkError && <Alert color="red">{networkError}</Alert>}
-                        {networkConfig?.targets.length === 0 && <Text size="sm">没有找到真实有线或 WiFi 网卡，请检查网络接入。</Text>}
+                        {!nicSelector && networkConfig?.targets.length === 0 && <Text size="sm">没有找到真实有线或 WiFi 网卡，请检查网络接入。</Text>}
                         <Group>
                             <Button
                                 size="xs"
